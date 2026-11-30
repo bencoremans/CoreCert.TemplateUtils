@@ -289,6 +289,11 @@ function Import-TemplateXml {
                 foreach ($other in @($importDoc.GetPoliciesResponse.response.policies.policy)) {
                     if ([string]$other.attributes.commonName -cne $effectiveName) { [void]$other.ParentNode.RemoveChild($other) }
                 }
+                # CertEnroll's AD writer assigns LDAP priorities to the provider names it receives.
+                $providerNodes = $importDoc.SelectNodes('//*[local-name()="cryptoProviders"]/*[local-name()="provider"]')
+                for ($index = 0; $index -lt $providerNodes.Count; $index++) {
+                    $providerNodes[$index].InnerText = $expected['Providers'][$index]
+                }
                 # OuterXml may retain an input declaration. Match it to the actual byte encoding.
                 if ($importDoc.FirstChild -is [System.Xml.XmlDeclaration]) {
                     $importDoc.FirstChild.Encoding = 'utf-8'

@@ -14,6 +14,26 @@ function ConvertTo-TemplateLdapFilterValue {
     $Value.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29').Replace([string][char]0, '\00')
 }
 
+function Get-TemplateProviderNames {
+    param([System.Xml.XmlNode[]]$Providers)
+    $ranked = @(
+        foreach ($provider in $Providers) {
+            if ($provider.InnerText -match '^(\d+),\s*(.+)$') {
+                if ($matches[2] -match '^\d+,' -or [string]::IsNullOrWhiteSpace($matches[2])) {
+                    throw 'Malformed ranked cryptographic provider.'
+                }
+                [pscustomobject]@{ Rank = [int]$matches[1]; Name = $matches[2] }
+            }
+        }
+    )
+    if (-not $ranked.Count) { return $Providers | ForEach-Object InnerText }
+    if ($ranked.Count -ne $Providers.Count -or
+        @($ranked | Select-Object -ExpandProperty Rank | Sort-Object -Unique).Count -ne $ranked.Count) {
+        throw 'Cryptographic provider priorities must be unique and supplied for every provider.'
+    }
+    $ranked | Sort-Object Rank | ForEach-Object Name
+}
+
 function Read-TemplateDerElement {
     param([byte[]]$Bytes, [ref]$Offset)
     $start = [int]$Offset.Value
@@ -105,7 +125,7 @@ function Get-TemplateXmlExpectation {
     $raCount=$a.SelectSingleNode('*[local-name()="rARequirements"]/*[local-name()="rASignatures"]')
     $expected['msPKI-RA-Signature'] = if ($null -ne $raCount) { ConvertTo-TemplateInt32 $raCount.InnerText } else { 0 }
     $expected['msPKI-Supersede-Templates'] = @($a.SelectNodes('*[local-name()="supersededPolicies"]/*[local-name()="commonName"]') | ForEach-Object { $_.InnerText })
-    $expected['Providers'] = @($a.SelectNodes('*[local-name()="privateKeyAttributes"]/*[local-name()="cryptoProviders"]/*[local-name()="provider"]') | ForEach-Object { $_.InnerText })
+    $expected['Providers'] = @(Get-TemplateProviderNames @($a.SelectNodes('*[local-name()="privateKeyAttributes"]/*[local-name()="cryptoProviders"]/*[local-name()="provider"]')))
     $expected['AsymmetricAlgorithm'] = Resolve-Oid $a.privateKeyAttributes.algorithmOIDReference '1.2.840.113549.1.1.1'
     $expected['HashAlgorithm'] = Resolve-Oid $a.hashAlgorithmOIDReference '1.3.14.3.2.26'
     $expected['CngKeyUsage'] = if ($a.privateKeyAttributes.keyUsageProperty -is [string]) { ConvertTo-TemplateInt32 $a.privateKeyAttributes.keyUsageProperty } else { 0 }
