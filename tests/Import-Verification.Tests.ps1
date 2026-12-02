@@ -49,9 +49,15 @@ try {
     $actual = New-ActualFixture
     $plan = Get-TemplateCreateReconciliationPlan $expected $actual
     Assert-Equal ($plan.pKIDefaultCSPs -join '|') '1,Provider & <test>|2,Microsoft Platform Crypto Provider' 'One LDAP prefix per provider'
-    $providers[0].InnerText = '2,1,Microsoft Platform Crypto Provider'
-    Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*Malformed ranked cryptographic provider*'
+    foreach ($malformed in '2,1,Microsoft Platform Crypto Provider', '2, 1 ,Microsoft Platform Crypto Provider',
+        '2,', '2,  ', '-2,Microsoft Platform Crypto Provider', '2147483648,Microsoft Platform Crypto Provider') {
+        $providers[0].InnerText = $malformed
+        Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*Malformed ranked cryptographic provider*'
+    }
+    $providers[0].InnerText = '1,Microsoft Platform Crypto Provider'
+    Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*priorities must be unique*'
     $providers[0].InnerText = 'Provider & <test>'
+    Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*supplied for every provider*'
     $providers[1].InnerText = 'Utimaco test provider'
     $expected = Get-TemplateXmlExpectation $doc $policy 'Test & <TLS> café'
     $actual = New-ActualFixture; $actual['msPKI-RA-Application-Policies']=$actual['msPKI-RA-Application-Policies'].Replace('SHA256','SHA1')

@@ -290,7 +290,8 @@ function Import-TemplateXml {
                     if ([string]$other.attributes.commonName -cne $effectiveName) { [void]$other.ParentNode.RemoveChild($other) }
                 }
                 # CertEnroll's AD writer assigns LDAP priorities to the provider names it receives.
-                $providerNodes = $importDoc.SelectNodes('//*[local-name()="cryptoProviders"]/*[local-name()="provider"]')
+                $importPolicy = $importDoc.GetPoliciesResponse.response.policies.policy
+                $providerNodes = $importPolicy.attributes.SelectNodes('*[local-name()="privateKeyAttributes"]/*[local-name()="cryptoProviders"]/*[local-name()="provider"]')
                 for ($index = 0; $index -lt $providerNodes.Count; $index++) {
                     $providerNodes[$index].InnerText = $expected['Providers'][$index]
                 }

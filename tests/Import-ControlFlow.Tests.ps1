@@ -28,7 +28,7 @@ try {
         $o | Add-Member ScriptMethod Dispose {}; return $o
     }
     $script:writes=0; $script:verifications=0; $script:existing=$null; $script:fail=$false
-    $script:policyCounts=@()
+    $script:policyCounts=@(); $script:importDocuments=@()
     function Assert-TemplateVerification {
         param($Expected,$Server,$TemplateBase)
         $script:verifications++
@@ -51,6 +51,7 @@ try {
                 param($bytes)
                 $this.Document=[xml][Text.Encoding]::UTF8.GetString($bytes)
                 $script:policyCounts+=@($this.Document.GetPoliciesResponse.response.policies.policy).Count
+                $script:importDocuments+=$this.Document
             }
             $o | Add-Member ScriptMethod GetTemplates { [pscustomobject]@{Name=$this.Document.GetPoliciesResponse.response.policies.policy.attributes.commonName} }
             return $o
@@ -66,12 +67,27 @@ try {
     $first=New-Fixture; $second=New-Fixture
     $second.templatePSPKI.Name='Second'; $second.templateADO.Name='Second'
     $second.templatePSPKI.OID=[Security.Cryptography.Oid]::new('1.2.3.4.6','Second')
-    $xml=ConvertTo-TemplateXml @($first,$second)
+    [xml]$ranked=ConvertTo-TemplateXml @($first,$second)
+    $attributes=$ranked.GetPoliciesResponse.response.policies.policy[0].attributes
+    $providers=$attributes.privateKeyAttributes.cryptoProviders.SelectNodes('*[local-name()="provider"]')
+    $providers[0].InnerText='2,Utimaco test provider'
+    $providers[1].InnerText='1,Provider & <test>'
+    $diagnostic=$ranked.CreateElement('diagnostic',$attributes.NamespaceURI)
+    $diagnosticProviders=$ranked.CreateElement('cryptoProviders',$attributes.NamespaceURI)
+    $diagnosticProvider=$ranked.CreateElement('provider',$attributes.NamespaceURI)
+    $diagnosticProvider.InnerText='9,Unrelated fixture'
+    [void]$diagnosticProviders.AppendChild($diagnosticProvider)
+    [void]$diagnostic.AppendChild($diagnosticProviders)
+    [void]$attributes.AppendChild($diagnostic)
+    $xml=$ranked.OuterXml
     $result=@(Invoke-TestBundleImport $xml -Server dc.child.test)
     Assert-Equal $script:writes 2 'Two isolated commits'
     Assert-Equal $script:verifications 2 'Each created template verified'
     Assert-Equal ($script:policyCounts -join ',') '1,1' 'One policy per COM import'
     Assert-Equal $result.Count 2 'Only verified successes'
+    $created=$script:importDocuments[0].GetPoliciesResponse.response.policies.policy.attributes
+    Assert-Equal ($created.privateKeyAttributes.cryptoProviders.provider -join '|') 'Provider & <test>|Utimaco test provider' 'COM receives ordered bare provider names'
+    Assert-Equal $created.diagnostic.cryptoProviders.provider '9,Unrelated fixture' 'Unrelated provider XML remains untouched'
     $script:writes=0; $script:verifications=0
     Invoke-TestBundleImport $xml -Server dc.child.test -WhatIf | Out-Null
     Assert-Equal $script:writes 0 'WhatIf never writes'
@@ -100,6 +116,14 @@ try {
     $script:existing | Add-Member ScriptMethod GetDirectoryEntry { return $script:testEntry }
     function Read-TemplateVerificationState { New-ActualFixture }
     $script:writes=0; $script:verifications=0
+    [xml]$rankedExisting=$xml
+    $policies=$rankedExisting.GetPoliciesResponse.response.policies
+    [void]$policies.RemoveChild($policies.policy[1])
+    Invoke-TestBundleImport $rankedExisting.OuterXml -Server dc.child.test -WhatIf | Out-Null
+    Assert-Equal $script:writes 0 'WhatIf never writes an existing ranked template'
+    Assert-Equal $script:verifications 1 'WhatIf verifies an existing ranked template'
+    Assert-Equal ($script:lastExpected.Providers -join '|') 'Provider & <test>|Utimaco test provider' 'WhatIf verifies ranked providers for an existing template'
+    $script:verifications=0
     Invoke-TestBundleImport (ConvertTo-TemplateXml $first) -Server dc.child.test | Out-Null
     Assert-Equal $script:writes 0 'No-op does not write'
     Assert-Equal $script:verifications 1 'No-op verifies untouched fields too'
@@ -127,6 +151,10 @@ try {
     $bad.GetPoliciesResponse.response.policies.policy[1].attributes.revision.minorRevision='bad'
     Assert-Throws { Invoke-TestBundleImport $bad.OuterXml -Server dc.child.test } '*Invalid nonnegative*'
     Assert-Equal $script:writes 0 'Invalid second policy stops first write'
+    [xml]$bad=ConvertTo-TemplateXml @($first,$second)
+    $bad.GetPoliciesResponse.response.policies.policy[1].attributes.privateKeyAttributes.cryptoProviders.SelectSingleNode('*[local-name()="provider"]').InnerText='1,'
+    Assert-Throws { Invoke-TestBundleImport $bad.OuterXml -Server dc.child.test } '*Malformed ranked cryptographic provider*'
+    Assert-Equal $script:writes 0 'Invalid provider in second policy stops first write'
     Assert-Throws { Invoke-TestBundleImport $xml -Server dc.child.test -Version '999999999999.0' } '*Invalid -Version range*'
     Assert-Equal $script:writes 0 'Invalid version stops all writes'
     # Registration must complete before any COM commit, and WhatIf must not register.

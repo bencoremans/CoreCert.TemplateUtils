@@ -18,20 +18,25 @@ function Get-TemplateProviderNames {
     param([System.Xml.XmlNode[]]$Providers)
     $ranked = @(
         foreach ($provider in $Providers) {
-            if ($provider.InnerText -match '^(\d+),\s*(.+)$') {
-                if ($matches[2] -match '^\d+,' -or [string]::IsNullOrWhiteSpace($matches[2])) {
-                    throw 'Malformed ranked cryptographic provider.'
-                }
-                [pscustomobject]@{ Rank = [int]$matches[1]; Name = $matches[2] }
+            $value = $provider.InnerText
+            if ($value -notmatch '^\s*[+-]?\d+\s*,') { continue }
+            if ($value -notmatch '^([0-9]+),\s*(.*)$') { throw 'Malformed ranked cryptographic provider.' }
+
+            $name = $matches[2]
+            [int]$rank = 0
+            if (-not [int]::TryParse($matches[1], [ref]$rank) -or [string]::IsNullOrWhiteSpace($name) -or
+                $name -match '^\s*[+-]?\d+\s*,') {
+                throw 'Malformed ranked cryptographic provider.'
             }
+            [pscustomobject]@{ Rank = $rank; Name = $name }
         }
     )
-    if (-not $ranked.Count) { return $Providers | ForEach-Object InnerText }
+    if (-not $ranked.Count) { return $Providers | ForEach-Object { $_.InnerText } }
     if ($ranked.Count -ne $Providers.Count -or
         @($ranked | Select-Object -ExpandProperty Rank | Sort-Object -Unique).Count -ne $ranked.Count) {
         throw 'Cryptographic provider priorities must be unique and supplied for every provider.'
     }
-    $ranked | Sort-Object Rank | ForEach-Object Name
+    $ranked | Sort-Object Rank | ForEach-Object { $_.Name }
 }
 
 function Read-TemplateDerElement {
