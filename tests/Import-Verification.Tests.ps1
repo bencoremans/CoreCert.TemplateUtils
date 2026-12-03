@@ -41,6 +41,25 @@ try {
     Assert-Equal @(Compare-TemplateVerificationState $expected $actual).Count 1 'Criticality drift'
     $actual = New-ActualFixture; $actual.pKIDefaultCSPs=@('1,Utimaco test provider','2,Provider & <test>')
     Assert-Equal @(Compare-TemplateVerificationState $expected $actual).Count 1 'Provider priority drift'
+    $providers = $policy.attributes.privateKeyAttributes.cryptoProviders.SelectNodes('*[local-name()="provider"]')
+    $providers[0].InnerText = '2,Microsoft Platform Crypto Provider'
+    $providers[1].InnerText = '1,Provider & <test>'
+    $expected = Get-TemplateXmlExpectation $doc $policy 'Test & <TLS> café'
+    Assert-Equal ($expected.Providers -join '|') 'Provider & <test>|Microsoft Platform Crypto Provider' 'Ranked XCEP provider order'
+    $actual = New-ActualFixture
+    $plan = Get-TemplateCreateReconciliationPlan $expected $actual
+    Assert-Equal ($plan.pKIDefaultCSPs -join '|') '1,Provider & <test>|2,Microsoft Platform Crypto Provider' 'One LDAP prefix per provider'
+    foreach ($malformed in '2,1,Microsoft Platform Crypto Provider', '2, 1 ,Microsoft Platform Crypto Provider',
+        '2,', '2,  ', '-2,Microsoft Platform Crypto Provider', '2147483648,Microsoft Platform Crypto Provider') {
+        $providers[0].InnerText = $malformed
+        Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*Malformed ranked cryptographic provider*'
+    }
+    $providers[0].InnerText = '1,Microsoft Platform Crypto Provider'
+    Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*priorities must be unique*'
+    $providers[0].InnerText = 'Provider & <test>'
+    Assert-Throws { Get-TemplateXmlExpectation $doc $policy '' } '*supplied for every provider*'
+    $providers[1].InnerText = 'Utimaco test provider'
+    $expected = Get-TemplateXmlExpectation $doc $policy 'Test & <TLS> café'
     $actual = New-ActualFixture; $actual['msPKI-RA-Application-Policies']=$actual['msPKI-RA-Application-Policies'].Replace('SHA256','SHA1')
     Assert-Equal @(Compare-TemplateVerificationState $expected $actual).Count 1 'Hash drift'
     $actual = New-ActualFixture; $actual['msPKI-Certificate-Application-Policy']=@('1.2.3')

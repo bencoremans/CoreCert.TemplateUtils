@@ -56,6 +56,9 @@ placeholder, not an assigned enterprise namespace. Use authorized OIDs for actua
 contains exactly `Oid`, `OidGroup` (`ApplicationPolicy` or `IssuancePolicy`) and `FriendlyName`.
 Unknown fields, malformed XML, invalid metadata and unsupported versions are rejected.
 
+Crypto providers may be listed as bare names in preference order or as XCEP entries with
+explicit priorities. An import assigns LDAP priorities once and preserves the relative order.
+
 Export reads referenced policy registrations automatically from the selected source DC.
 It preserves their numeric OID, type and actual display name. Missing source registrations
 produce no invented metadata: the numeric policy reference remains in XML. Absence does
